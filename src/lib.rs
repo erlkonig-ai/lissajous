@@ -822,7 +822,7 @@ impl NotebookCore {
                 ui.set_min_size(egui::vec2(card_width, 0.0));
                 if let Some(entry) = notebook.cards.get_mut(index) {
                     let card: &mut dyn cards::Card = entry.card.as_mut();
-                    let rect = draw_card_body(ui, card_width, card, store.as_ref(), None);
+                    let rect = draw_card_body(ui, None, card_width, card, store.as_ref(), None);
                     measured_height = Some(rect.height());
                 }
             });
@@ -1057,6 +1057,7 @@ impl Notebook {
                                     ui.push_id((i, card_identity), |ui| {
                                         let card_left = column_rect.min.x;
                                         let card: &mut dyn cards::Card = entry.card.as_mut();
+                                        let body_id = ui.id().with("card_body");
                                         let card_rect = if *card_detached {
                                             let placeholder_height =
                                                 crate::card_ctx::GRID_ROW_MODULE;
@@ -1085,22 +1086,26 @@ impl Notebook {
                                                     rect.top(),
                                                 );
                                                 let detached_id = ui.id().with("detached_card");
-                                                let float_resp = floating::show_floating_card(
-                                                    ui.ctx(),
-                                                    detached_id,
-                                                    initial_screen_pos,
-                                                    card_width,
-                                                    card_placeholder_size.y,
-                                                    store.as_ref(),
-                                                    "Dock card",
-                                                    &mut |ctx| {
-                                                        #[cfg(feature = "telemetry")]
-                                                        let _detached_span =
-                                                            tracing::info_span!("detached_draw")
+                                                let float_resp =
+                                                    floating::show_floating_card_with_body_id(
+                                                        ui.ctx(),
+                                                        detached_id,
+                                                        Some(body_id),
+                                                        initial_screen_pos,
+                                                        card_width,
+                                                        card_placeholder_size.y,
+                                                        store.as_ref(),
+                                                        "Dock card",
+                                                        &mut |ctx| {
+                                                            #[cfg(feature = "telemetry")]
+                                                            let _detached_span =
+                                                                tracing::info_span!(
+                                                                    "detached_draw"
+                                                                )
                                                                 .entered();
-                                                        card.draw(ctx);
-                                                    },
-                                                );
+                                                            card.draw(ctx);
+                                                        },
+                                                    );
                                                 if float_resp.handle_clicked {
                                                     *card_detached = false;
                                                 }
@@ -1127,6 +1132,7 @@ impl Notebook {
                                             };
                                             let inner_rect = draw_card_body(
                                                 ui,
+                                                Some(body_id),
                                                 card_width,
                                                 card,
                                                 store.as_ref(),
@@ -1361,6 +1367,7 @@ impl Notebook {
 
 fn draw_card_body(
     ui: &mut egui::Ui,
+    body_id: Option<egui::Id>,
     card_width: f32,
     card: &mut dyn cards::Card,
     store: &state::StateStore,
@@ -1380,10 +1387,17 @@ fn draw_card_body(
         .corner_radius(0.0)
         .inner_margin(egui::Margin::ZERO)
         .show(ui, |ui| {
-            ui.reset_style();
-            ui.set_width(card_width);
-            let mut ctx = CardCtx::new(ui, store);
-            card.draw(&mut ctx);
+            let mut draw = |ui: &mut egui::Ui| {
+                ui.reset_style();
+                ui.set_width(card_width);
+                let mut ctx = CardCtx::new(ui, store);
+                card.draw(&mut ctx);
+            };
+            if let Some(body_id) = body_id {
+                ui.scope_builder(egui::UiBuilder::new().id(body_id), draw);
+            } else {
+                draw(ui);
+            }
         });
 
     if let Some(restore) = restore_clip {

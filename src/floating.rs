@@ -127,6 +127,31 @@ pub fn show_floating_card(
     tooltip: &str,
     draw_body: &mut dyn FnMut(&mut CardCtx<'_>),
 ) -> FloatingCardResponse {
+    show_floating_card_with_body_id(
+        egui_ctx,
+        id,
+        None,
+        initial_pos,
+        card_width,
+        min_height,
+        store,
+        tooltip,
+        draw_body,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn show_floating_card_with_body_id(
+    egui_ctx: &egui::Context,
+    id: egui::Id,
+    body_id: Option<egui::Id>,
+    initial_pos: egui::Pos2,
+    card_width: f32,
+    min_height: f32,
+    store: &state::StateStore,
+    tooltip: &str,
+    draw_body: &mut dyn FnMut(&mut CardCtx<'_>),
+) -> FloatingCardResponse {
     let scroll_info = read_scroll_info(egui_ctx);
 
     // Read or initialize persisted float state.
@@ -164,7 +189,9 @@ pub fn show_floating_card(
     let mut handle_clicked = false;
 
     area.show(egui_ctx, |ui| {
-        let resp = draw_card_chrome(ui, card_width, min_height, store, tooltip, draw_body);
+        let resp = draw_card_chrome(
+            ui, body_id, card_width, min_height, store, tooltip, draw_body,
+        );
 
         if resp.dragged {
             ui.ctx().move_to_top(resp.layer_id);
@@ -234,6 +261,7 @@ struct CardChromeResponse {
 
 fn draw_card_chrome(
     ui: &mut egui::Ui,
+    body_id: Option<egui::Id>,
     card_width: f32,
     min_height: f32,
     store: &state::StateStore,
@@ -300,11 +328,12 @@ fn draw_card_chrome(
         ),
     );
 
-    let inner = ui.scope_builder(egui::UiBuilder::new().max_rect(max_rect), |ui| {
+    let mut builder = egui::UiBuilder::new().max_rect(max_rect);
+    if let Some(body_id) = body_id {
+        builder = builder.id(body_id);
+    }
+    let inner = ui.scope_builder(builder, |ui| {
         ui.reset_style();
-        if min_height > 0.0 {
-            ui.set_min_size(egui::vec2(card_width, min_height));
-        }
         ui.set_width(card_width);
 
         let restore_clip = ui.clip_rect();
@@ -325,7 +354,10 @@ fn draw_card_chrome(
     let content_min = inner.response.rect.min;
     let card_rect = egui::Rect::from_min_size(
         content_min,
-        egui::vec2(card_width, inner.response.rect.height()),
+        egui::vec2(
+            card_width,
+            inner.response.rect.height().max(GRID_ROW_MODULE),
+        ),
     );
     let content_rect = card_rect.shrink(frame.stroke.width);
     ui.painter().set(background_idx, frame.paint(content_rect));
@@ -434,7 +466,7 @@ mod tests {
                     },
                     |ui| {
                         let response =
-                            draw_card_chrome(ui, 320.0, 0.0, &store, "Dock", &mut |ctx| {
+                            draw_card_chrome(ui, None, 320.0, 0.0, &store, "Dock", &mut |ctx| {
                                 ctx.with_padding(egui::Margin::same(padding), |ctx| {
                                     let ui = ctx.ui_mut();
                                     let (rect, _) = ui.allocate_exact_size(
