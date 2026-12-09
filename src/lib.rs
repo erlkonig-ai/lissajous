@@ -1671,4 +1671,488 @@ mod notebook_state_tests {
         assert_eq!(first, second);
         assert_eq!(first.read(&notebook).as_str(), "first");
     }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn detaching_and_docking_preserves_section_open_graph_viewport_and_natural_collapsed_height() {
+        use std::sync::Mutex;
+
+        #[derive(Default)]
+        struct Probe {
+            card_top_left: Option<egui::Pos2>,
+            graph_rect: Option<egui::Rect>,
+            graph_draws: usize,
+            touched: bool,
+            pan_offset: egui::Vec2,
+            layout_generation: u64,
+            body_id: Option<egui::Id>,
+            page_float_id: Option<egui::Id>,
+        }
+
+        fn visible_circles(
+            shapes: &[egui::epaint::ClippedShape],
+            color: egui::Color32,
+        ) -> Vec<(egui::Pos2, egui::Color32, egui::Rect)> {
+            fn walk(
+                shape: &egui::Shape,
+                clip: egui::Rect,
+                color: egui::Color32,
+                out: &mut Vec<(egui::Pos2, egui::Color32, egui::Rect)>,
+            ) {
+                match shape {
+                    egui::Shape::Circle(circle)
+                        if circle.fill == color
+                            && clip.is_positive()
+                            && clip.contains(circle.center) =>
+                    {
+                        out.push((circle.center, circle.fill, clip));
+                    }
+                    egui::Shape::Vec(children) => {
+                        for c in children {
+                            walk(c, clip, color, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut out = Vec::new();
+            for cs in shapes {
+                walk(&cs.shape, cs.clip_rect, color, &mut out);
+            }
+            out
+        }
+
+        fn detached_card_height(shapes: &[egui::epaint::ClippedShape], min_x: f32) -> Option<f32> {
+            fn walk(shape: &egui::Shape, min_x: f32, best: &mut Option<f32>) {
+                match shape {
+                    egui::Shape::Rect(rect)
+                        if rect.rect.min.x >= min_x
+                            && rect.rect.width() >= NOTEBOOK_COLUMN_WIDTH - 4.0
+                            && rect.stroke.width > 0.0 =>
+                    {
+                        let h = rect.rect.height();
+                        *best = Some(best.map_or(h, |prev| prev.max(h)));
+                    }
+                    egui::Shape::Vec(children) => {
+                        for c in children {
+                            walk(c, min_x, best);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut best = None;
+            for cs in shapes {
+                walk(&cs.shape, min_x, &mut best);
+            }
+            best
+        }
+
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 1100.0));
+        let now = Cell::new(0.0_f64);
+        let run_frame = |context: &egui::Context,
+                         notebook: &mut Notebook,
+                         events: Vec<egui::Event>|
+         -> egui::FullOutput {
+            let t = now.get() + 0.25;
+            now.set(t);
+            context.run_ui(
+                egui::RawInput {
+                    time: Some(t),
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| notebook.show(ui, None),
+            )
+        };
+        let click_at = |context: &egui::Context,
+                        notebook: &mut Notebook,
+                        pos: egui::Pos2|
+         -> egui::FullOutput {
+            let _ = run_frame(
+                context,
+                notebook,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            let _ = run_frame(
+                context,
+                notebook,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            let _ = run_frame(context, notebook, vec![egui::Event::PointerMoved(pos)]);
+            run_frame(context, notebook, vec![egui::Event::PointerMoved(pos)])
+        };
+
+        let context = egui::Context::default();
+        let probe = Arc::new(Mutex::new(Probe::default()));
+        let probe_card = probe.clone();
+        let graph_color = egui::Color32::from_rgb(0xee, 0x22, 0xaa);
+
+        let mut notebook = NotebookConfig::new("detach-graph-fixture")
+            .without_editor()
+            .embedded(&context, move |nb| {
+                nb.view(|ctx| {
+                    ctx.set_default_section_open(false);
+                    ctx.label("Workspace bar");
+                });
+                let probe_draw = probe_card.clone();
+                nb.view(move |ctx| {
+                    let top_left = ctx.ui_mut().cursor().min;
+                    let body_id = ctx.ui_mut().id();
+                    {
+                        let mut p = probe_draw.lock().unwrap();
+                        p.card_top_left = Some(top_left);
+                        p.body_id = Some(body_id);
+                    }
+                    ctx.section("Knowledge", |ctx| {
+                        let ui = ctx.ui_mut();
+                        let available = ui.available_size();
+                        let h = available.y.max(400.0).min(900.0);
+                        let (response, painter) = ui.allocate_painter(
+                            egui::vec2(available.x, h),
+                            egui::Sense::click_and_drag(),
+                        );
+                        let rect = response.rect;
+                        let layout_id = ui.id().with("knowledge_graph_layout");
+                        let (shared, _) = crate::graph::shared(
+                            ui,
+                            layout_id,
+                            &[1_u64, 2_u64],
+                            &[(0_u32, 1_u32)],
+                            crate::graph::LayoutParams::default(),
+                        );
+                        let generation = shared.lock().generation();
+                        let view_id = ui.id().with("knowledge_graph_view");
+                        let mut view = crate::graph::GraphViewport::load(ui, view_id);
+                        view.interact(ui, &response, rect);
+                        view.fit_unless_touched(rect, [-50.0, -50.0, 50.0, 50.0], 40.0);
+                        view.store(ui, view_id);
+
+                        let p1 = view.to_screen(rect, [-25.0, 0.0]);
+                        let p2 = view.to_screen(rect, [25.0, 0.0]);
+                        painter.line_segment([p1, p2], egui::Stroke::new(1.0_f32, graph_color));
+                        painter.circle_filled(p1, 4.0, graph_color);
+                        painter.circle_filled(p2, 4.0, graph_color);
+
+                        let page_float_id = ctx.push_id("page-1", |ctx| {
+                            ctx.ui_mut().id().with("gorbie_float")
+                        });
+
+                        let mut p = probe_draw.lock().unwrap();
+                        p.graph_rect = Some(rect);
+                        p.graph_draws += 1;
+                        p.touched = view.touched();
+                        p.pan_offset = view.to_screen(rect, [0.0, 0.0]) - rect.center();
+                        p.layout_generation = generation;
+                        p.page_float_id = Some(page_float_id.inner);
+                    });
+                });
+            });
+
+        // 1. Initial frames (docked, collapsed by default).
+        let _ = run_frame(&context, &mut notebook, vec![]);
+        let out0 = run_frame(&context, &mut notebook, vec![]);
+        assert_eq!(visible_circles(&out0.shapes, graph_color).len(), 0);
+        let docked_top_left = probe.lock().unwrap().card_top_left.unwrap();
+        assert!(docked_top_left.x < 10.0, "starts docked: {docked_top_left:?}");
+
+        // 2. Click the "Knowledge" section header to open it while docked.
+        let header_click = egui::pos2(docked_top_left.x + 120.0, docked_top_left.y + 30.0);
+        let out_open = click_at(&context, &mut notebook, header_click);
+        assert_eq!(
+            visible_circles(&out_open.shapes, graph_color).len(),
+            2,
+            "graph circles must paint when docked section is open"
+        );
+        let docked_graph_rect = probe.lock().unwrap().graph_rect.unwrap();
+        let docked_body_id = probe.lock().unwrap().body_id.unwrap();
+        let docked_float_id = probe.lock().unwrap().page_float_id.unwrap();
+        let docked_generation = probe.lock().unwrap().layout_generation;
+
+        // 3. Pan the graph while docked so GraphViewport becomes touched with a non-zero pan.
+        let drag_start = docked_graph_rect.center();
+        let drag_delta = egui::vec2(48.0, -32.0);
+        let drag_end = drag_start + drag_delta;
+        let _ = run_frame(
+            &context,
+            &mut notebook,
+            vec![
+                egui::Event::PointerMoved(drag_start),
+                egui::Event::PointerButton {
+                    pos: drag_start,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        let _ = run_frame(
+            &context,
+            &mut notebook,
+            vec![egui::Event::PointerMoved(drag_end)],
+        );
+        let _ = run_frame(
+            &context,
+            &mut notebook,
+            vec![
+                egui::Event::PointerMoved(drag_end),
+                egui::Event::PointerButton {
+                    pos: drag_end,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        let _ = run_frame(&context, &mut notebook, vec![]);
+        let (docked_touched, docked_pan) = {
+            let p = probe.lock().unwrap();
+            (p.touched, p.pan_offset)
+        };
+        assert!(docked_touched, "dragging the graph marks viewport touched");
+        assert!(
+            (docked_pan - drag_delta).length() < 1.0,
+            "expected pan near {drag_delta:?}, got {docked_pan:?}"
+        );
+
+        // 4. Click the detach tab `[]` to the right of the card.
+        let detach_tab_pos = egui::pos2(NOTEBOOK_COLUMN_WIDTH + 10.0, docked_top_left.y + 20.0);
+        let draws_before_detach = probe.lock().unwrap().graph_draws;
+        let out_detached = click_at(&context, &mut notebook, detach_tab_pos);
+
+        let detached_top_left = probe.lock().unwrap().card_top_left.unwrap();
+        assert!(
+            detached_top_left.x >= NOTEBOOK_COLUMN_WIDTH,
+            "card must move into floating area on detach, got {detached_top_left:?}"
+        );
+        assert_eq!(
+            probe.lock().unwrap().body_id,
+            Some(docked_body_id),
+            "detached card body must preserve its egui Id"
+        );
+        assert!(
+            probe.lock().unwrap().graph_draws > draws_before_detach,
+            "Knowledge section must stay open when detached"
+        );
+        let det_circles = visible_circles(&out_detached.shapes, graph_color);
+        assert_eq!(
+            det_circles.len(),
+            2,
+            "graph circles must keep rendering when the Knowledge card is detached; got {det_circles:?}"
+        );
+        {
+            let p = probe.lock().unwrap();
+            assert!(p.touched, "GraphViewport touched state must survive detach");
+            assert!(
+                (p.pan_offset - docked_pan).length() < 1.0,
+                "GraphViewport pan must survive detach: docked={docked_pan:?}, detached={:?}",
+                p.pan_offset
+            );
+            assert_eq!(
+                p.layout_generation, docked_generation,
+                "shared force layout must not reset on detach"
+            );
+            assert_eq!(
+                p.page_float_id,
+                Some(docked_float_id),
+                "child float Ids must survive detach"
+            );
+        }
+
+        // 5. Collapse the section while detached (click lower part of header, below 12px drag handle).
+        let detached_header_click =
+            egui::pos2(detached_top_left.x + 120.0, detached_top_left.y + 36.0);
+        let out_collapsed = click_at(&context, &mut notebook, detached_header_click);
+        assert_eq!(
+            visible_circles(&out_collapsed.shapes, graph_color).len(),
+            0,
+            "graph hides when section is collapsed while detached"
+        );
+        let collapsed_height =
+            detached_card_height(&out_collapsed.shapes, NOTEBOOK_COLUMN_WIDTH).unwrap();
+        assert!(
+            collapsed_height <= 80.0,
+            "collapsing a detached card must shrink its frame instead of keeping a blank {collapsed_height}px body"
+        );
+
+        // 6. Re-expand the section while detached and confirm the graph paints again.
+        let out_reopened = click_at(&context, &mut notebook, detached_header_click);
+        assert_eq!(
+            visible_circles(&out_reopened.shapes, graph_color).len(),
+            2,
+            "re-expanding while detached must render the graph again"
+        );
+
+        // 7. Re-dock via the top drag handle and verify open state + viewport survive docking.
+        let handle_click = egui::pos2(detached_top_left.x + 120.0, detached_top_left.y + 6.0);
+        let out_redocked = click_at(&context, &mut notebook, handle_click);
+        let redocked_top_left = probe.lock().unwrap().card_top_left.unwrap();
+        assert!(
+            redocked_top_left.x < 10.0,
+            "clicking drag handle must dock card back, got {redocked_top_left:?}"
+        );
+        assert_eq!(
+            visible_circles(&out_redocked.shapes, graph_color).len(),
+            2,
+            "graph circles must stay rendered after re-docking"
+        );
+        {
+            let p = probe.lock().unwrap();
+            assert!(
+                p.touched,
+                "GraphViewport touched state must survive re-dock"
+            );
+            assert!(
+                (p.pan_offset - docked_pan).length() < 1.0,
+                "GraphViewport pan must survive re-dock"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn detaching_collapsed_card_then_expanding_renders_graph_and_stays_open_on_dock() {
+        use std::sync::Mutex;
+
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 1100.0));
+        let now = Cell::new(0.0_f64);
+        let run_frame = |context: &egui::Context,
+                         notebook: &mut Notebook,
+                         events: Vec<egui::Event>|
+         -> egui::FullOutput {
+            let t = now.get() + 0.25;
+            now.set(t);
+            context.run_ui(
+                egui::RawInput {
+                    time: Some(t),
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| notebook.show(ui, None),
+            )
+        };
+        let click_at = |context: &egui::Context,
+                        notebook: &mut Notebook,
+                        pos: egui::Pos2|
+         -> egui::FullOutput {
+            let _ = run_frame(
+                context,
+                notebook,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            let _ = run_frame(
+                context,
+                notebook,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            let _ = run_frame(context, notebook, vec![egui::Event::PointerMoved(pos)]);
+            run_frame(context, notebook, vec![egui::Event::PointerMoved(pos)])
+        };
+
+        let context = egui::Context::default();
+        let top_left_slot: Arc<Mutex<Option<egui::Pos2>>> = Arc::new(Mutex::new(None));
+        let graph_rect_slot: Arc<Mutex<Option<egui::Rect>>> = Arc::new(Mutex::new(None));
+        let tl_card = top_left_slot.clone();
+        let gr_card = graph_rect_slot.clone();
+        let dot_color = egui::Color32::from_rgb(0x22, 0xdd, 0x88);
+
+        let mut notebook = NotebookConfig::new("detach-collapsed-fixture")
+            .without_editor()
+            .embedded(&context, move |nb| {
+                nb.view(|ctx| {
+                    ctx.set_default_section_open(false);
+                    ctx.label("Workspace bar");
+                });
+                let tl = tl_card.clone();
+                let gr = gr_card.clone();
+                nb.view(move |ctx| {
+                    *tl.lock().unwrap() = Some(ctx.ui_mut().cursor().min);
+                    *gr.lock().unwrap() = None;
+                    ctx.section("Knowledge", |ctx| {
+                        let ui = ctx.ui_mut();
+                        let available = ui.available_size();
+                        let h = available.y.max(400.0).min(900.0);
+                        let (response, painter) = ui.allocate_painter(
+                            egui::vec2(available.x, h),
+                            egui::Sense::click_and_drag(),
+                        );
+                        painter.circle_filled(response.rect.center(), 5.0, dot_color);
+                        *gr.lock().unwrap() = Some(response.rect);
+                    });
+                });
+            });
+
+        // 1. Starts collapsed while docked (two warmup frames so detach Area completes sizing pass).
+        let _ = run_frame(&context, &mut notebook, vec![]);
+        let _ = run_frame(&context, &mut notebook, vec![]);
+        let docked_tl = top_left_slot.lock().unwrap().unwrap();
+        assert!(graph_rect_slot.lock().unwrap().is_none());
+
+        // 2. Detach while collapsed.
+        let detach_tab = egui::pos2(NOTEBOOK_COLUMN_WIDTH + 10.0, docked_tl.y + 20.0);
+        let _ = click_at(&context, &mut notebook, detach_tab);
+        let detached_tl = top_left_slot.lock().unwrap().unwrap();
+        assert!(
+            detached_tl.x >= NOTEBOOK_COLUMN_WIDTH,
+            "expected detached x >= {NOTEBOOK_COLUMN_WIDTH}, got {detached_tl:?}"
+        );
+        assert!(graph_rect_slot.lock().unwrap().is_none());
+
+        // 3. Expand while detached — graph must appear with full >=400px height.
+        let detached_header = egui::pos2(detached_tl.x + 120.0, detached_tl.y + 36.0);
+        let _ = click_at(&context, &mut notebook, detached_header);
+        let detached_graph = graph_rect_slot
+            .lock()
+            .unwrap()
+            .expect("graph must render when expanded while detached");
+        assert!(
+            detached_graph.height() >= 400.0
+                && detached_graph.width() >= NOTEBOOK_COLUMN_WIDTH - 4.0,
+            "unexpected detached graph rect: {detached_graph:?}"
+        );
+
+        // 4. Dock via drag handle — section must stay expanded in the docked column.
+        let handle = egui::pos2(detached_tl.x + 120.0, detached_tl.y + 6.0);
+        let _ = click_at(&context, &mut notebook, handle);
+        let redocked_tl = top_left_slot.lock().unwrap().unwrap();
+        assert!(redocked_tl.x < 10.0);
+        assert!(
+            graph_rect_slot.lock().unwrap().is_some(),
+            "section expanded while detached must remain open after docking"
+        );
+    }
 }
