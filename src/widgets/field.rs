@@ -217,6 +217,12 @@ fn parse_number(custom_parser: Option<&NumParser<'_>>, value_text: &str) -> Opti
     custom_parser.map_or_else(|| default_parser(value_text), |parser| parser(value_text))
 }
 
+fn mask_password_text(text: &str) -> String {
+    text.chars()
+        .map(|c| if c == '\n' { '\n' } else { '•' })
+        .collect()
+}
+
 fn layout_lcd_job(
     text: &str,
     font_id: FontId,
@@ -271,6 +277,8 @@ fn lcd_text_edit(
     id: Id,
     text: &mut dyn egui::TextBuffer,
     multiline: bool,
+    password: bool,
+    hint: Option<&str>,
     desired_height_rows: usize,
     max_rows: Option<usize>,
     align: Align2,
@@ -297,16 +305,27 @@ fn lcd_text_edit(
     const MIN_WIDTH: f32 = 24.0;
     let wrap_width = (ui.available_width() - margin.sum().x).at_least(MIN_WIDTH);
 
-    let mut galley = ui.fonts_mut(|fonts| {
-        fonts.layout_job(layout_lcd_job(
-            text.as_str(),
-            font_id.clone(),
-            text_color,
-            wrap_width,
-            multiline,
-            align.x(),
-        ))
-    });
+    let layout_visible = |ui: &mut Ui, raw: &str| {
+        let masked;
+        let visible = if password {
+            masked = mask_password_text(raw);
+            masked.as_str()
+        } else {
+            raw
+        };
+        ui.fonts_mut(|fonts| {
+            fonts.layout_job(layout_lcd_job(
+                visible,
+                font_id.clone(),
+                text_color,
+                wrap_width,
+                multiline,
+                align.x(),
+            ))
+        })
+    };
+
+    let mut galley = layout_visible(ui, text.as_str());
 
     let desired_inner_width = if clip_text {
         wrap_width
@@ -404,14 +423,14 @@ fn lcd_text_edit(
                     None
                 }
                 Event::Copy => {
-                    if !cursor_range.is_empty() {
+                    if !password && !cursor_range.is_empty() {
                         ui.ctx()
                             .copy_text(cursor_range.slice_str(text.as_str()).to_owned());
                     }
                     None
                 }
                 Event::Cut => {
-                    if cursor_range.is_empty() {
+                    if password || cursor_range.is_empty() {
                         None
                     } else {
                         ui.ctx()
@@ -426,6 +445,9 @@ fn lcd_text_edit(
                         let mut ccursor = text.delete_selected(&cursor_range);
                         if multiline {
                             text.insert_text_at(&mut ccursor, text_to_insert, usize::MAX);
+                        } else if password {
+                            let single_line = text_to_insert.replace(['\r', '\n'], "");
+                            text.insert_text_at(&mut ccursor, &single_line, usize::MAX);
                         } else {
                             let single_line = text_to_insert.replace(['\r', '\n'], " ");
                             text.insert_text_at(&mut ccursor, &single_line, usize::MAX);
@@ -506,16 +528,7 @@ fn lcd_text_edit(
                 changed = true;
                 selection_changed = true;
 
-                galley = ui.fonts_mut(|fonts| {
-                    fonts.layout_job(layout_lcd_job(
-                        text.as_str(),
-                        font_id.clone(),
-                        text_color,
-                        wrap_width,
-                        multiline,
-                        align.x(),
-                    ))
-                });
+                galley = layout_visible(ui, text.as_str());
                 cursor_range = new_cursor_range;
             }
         }
@@ -560,7 +573,31 @@ fn lcd_text_edit(
         state.singleline_offset = 0.0;
     }
 
+    let hint_galley = if text.as_str().is_empty() {
+        hint.filter(|h| !h.is_empty()).map(|hint_text| {
+            let hint_color = crate::themes::blend(text_color, fill, 0.55);
+            let g = ui.fonts_mut(|fonts| {
+                fonts.layout_job(layout_lcd_job(
+                    hint_text,
+                    font_id.clone(),
+                    hint_color,
+                    wrap_width,
+                    multiline,
+                    align.x(),
+                ))
+            });
+            let pos = place_galley(&g, rect, align).pos;
+            (g, pos, hint_color)
+        })
+    } else {
+        None
+    };
+
     let text_painter = ui.painter_at(text_clip_rect);
+
+    if let Some((hint_galley, hint_pos, hint_color)) = hint_galley {
+        text_painter.galley(hint_pos, hint_galley, hint_color);
+    }
 
     if interactive && has_focus {
         let mut highlight_rects = Vec::new();
@@ -953,6 +990,8 @@ impl<Num: egui::emath::Numeric> Widget for NumberField<'_, Num> {
                 id,
                 &mut edit_text,
                 false,
+                false,
+                None,
                 1,
                 None,
                 Align2::CENTER_CENTER,
@@ -1091,11 +1130,14 @@ impl<Num: egui::emath::Numeric> crate::themes::Styled for NumberField<'_, Num> {
 
 /// A text input field with LCD-style rendering and block cursor.
 ///
-/// Supports single-line and multi-line modes, with optional progress bar scanline.
+/// Supports single-line and multi-line modes, concealed password entry,
+/// placeholder hints, and an optional progress bar scanline.
 #[must_use = "You should put this widget in a ui with `ui.add(widget);`"]
 pub struct TextField<'a> {
     text: &'a mut dyn egui::TextBuffer,
     multiline: bool,
+    password: bool,
+    hint: Option<String>,
     gorbie_style: Option<GorbieTextFieldStyle>,
     rows: Option<usize>,
     max_rows: Option<usize>,
@@ -1108,6 +1150,8 @@ impl<'a> TextField<'a> {
         Self {
             text,
             multiline: false,
+            password: false,
+            hint: None,
             gorbie_style: None,
             rows: None,
             max_rows: None,
@@ -1120,11 +1164,27 @@ impl<'a> TextField<'a> {
         Self {
             text,
             multiline: true,
+            password: false,
+            hint: None,
             gorbie_style: None,
             rows: None,
             max_rows: None,
             progress: None,
         }
+    }
+
+    /// Conceal entered characters as bullets (`•`), blocking clipboard Copy
+    /// and Cut while keeping keyboard Paste working. In single-line password
+    /// mode, pasted line breaks are stripped rather than turned into spaces.
+    pub fn password(mut self, password: bool) -> Self {
+        self.password = password;
+        self
+    }
+
+    /// Show muted placeholder text while the field is empty.
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
     }
 
     /// Show a progress bar in the scanline area.
@@ -1158,6 +1218,8 @@ impl Widget for TextField<'_> {
         let Self {
             text,
             multiline,
+            password,
+            hint,
             gorbie_style,
             rows,
             max_rows,
@@ -1193,6 +1255,8 @@ impl Widget for TextField<'_> {
             ui.next_auto_id(),
             text,
             multiline,
+            password,
+            hint.as_deref(),
             min_rows,
             max_rows,
             align,
@@ -1216,5 +1280,142 @@ impl crate::themes::Styled for TextField<'_> {
 
     fn set_style(&mut self, style: Option<Self::Style>) {
         self.gorbie_style = style;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn painted_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+                egui::Shape::Vec(children) => {
+                    for c in children {
+                        walk(c, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for cs in shapes {
+            walk(&cs.shape, &mut out);
+        }
+        out
+    }
+
+    fn copied_texts(output: &egui::FullOutput) -> Vec<String> {
+        output
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|cmd| match cmd {
+                egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn run_field(
+        ctx: &egui::Context,
+        events: Vec<Event>,
+        text: &mut String,
+        password: bool,
+        hint: Option<&str>,
+        focus: bool,
+    ) -> (egui::FullOutput, Id) {
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 120.0)));
+        raw.events = events;
+        let mut field_id = Id::NULL;
+        let output = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut field = TextField::singleline(text).password(password);
+                if let Some(h) = hint {
+                    field = field.hint(h);
+                }
+                let resp = ui.add(field);
+                field_id = resp.id;
+                if focus {
+                    resp.request_focus();
+                }
+            });
+        });
+        (output, field_id)
+    }
+
+    #[test]
+    fn password_field_masks_text_blocks_copy_cut_and_accepts_paste() {
+        let ctx = egui::Context::default();
+        let mut secret = String::new();
+
+        // Empty with hint shows hint and keeps buffer empty.
+        let (out0, _) = run_field(&ctx, vec![], &mut secret, true, Some("API token"), true);
+        assert!(secret.is_empty());
+        assert!(
+            painted_texts(&out0.shapes).iter().any(|t| t == "API token"),
+            "expected hint in {:?}",
+            painted_texts(&out0.shapes)
+        );
+
+        // Paste into focused password field strips line breaks and paints bullets only.
+        let (out1, _) = run_field(
+            &ctx,
+            vec![Event::Paste("tok_12345\n".into())],
+            &mut secret,
+            true,
+            Some("API token"),
+            false,
+        );
+        assert_eq!(secret, "tok_12345");
+        let texts1 = painted_texts(&out1.shapes);
+        assert!(
+            texts1
+                .iter()
+                .all(|t| !t.contains("tok_12345") && t != "API token"),
+            "plaintext or stale hint leaked: {texts1:?}"
+        );
+        assert!(
+            texts1.iter().any(|t| t == "•••••••••"),
+            "expected 9 bullets in {texts1:?}"
+        );
+
+        // Select all + Copy + Cut must emit no clipboard text and keep buffer intact.
+        let select_all = Event::Key {
+            key: Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        let (out2, _) = run_field(
+            &ctx,
+            vec![select_all.clone(), Event::Copy, Event::Cut],
+            &mut secret,
+            true,
+            None,
+            false,
+        );
+        assert_eq!(secret, "tok_12345");
+        assert!(
+            copied_texts(&out2).is_empty(),
+            "concealed field copied to clipboard: {:?}",
+            copied_texts(&out2)
+        );
+
+        // Unmasked mode reveals plaintext and allows Copy.
+        let (out3, _) = run_field(
+            &ctx,
+            vec![select_all, Event::Copy],
+            &mut secret,
+            false,
+            None,
+            false,
+        );
+        let texts3 = painted_texts(&out3.shapes);
+        assert!(texts3.iter().any(|t| t == "tok_12345"), "{texts3:?}");
+        assert_eq!(copied_texts(&out3), vec!["tok_12345".to_owned()]);
     }
 }
