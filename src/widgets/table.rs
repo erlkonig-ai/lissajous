@@ -282,6 +282,10 @@ pub struct TableBuilder<'a> {
 impl<'a> TableBuilder<'a> {
     pub fn new(ui: &'a mut Ui) -> Self {
         let cell_layout = *ui.layout();
+        let mut scroll_options = TableScrollOptions::default();
+        if crate::card_ctx::card_placement(ui) == Some(crate::card_ctx::CardPlacement::Inline) {
+            scroll_options.vscroll = false;
+        }
         Self {
             ui,
             id_salt: Id::new("__table_state"),
@@ -289,11 +293,16 @@ impl<'a> TableBuilder<'a> {
             striped: None,
             resizable: false,
             cell_layout,
-            scroll_options: Default::default(),
+            scroll_options,
             sense: egui::Sense::hover(),
             header_body_gap: 0.0,
             dense_rows: false,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn vscroll_enabled(&self) -> bool {
+        self.scroll_options.vscroll
     }
 
     /// Give this table a unique id within the parent [`Ui`].
@@ -360,7 +369,11 @@ impl<'a> TableBuilder<'a> {
         self
     }
 
-    /// Enable vertical scrolling in body (default: `true`)
+    /// Enable vertical scrolling in body.
+    ///
+    /// Defaults to `false` inside an inline notebook card (so the notebook's
+    /// single main column keeps scrolling under the pointer), and `true`
+    /// inside a detached floating card or outside a notebook card.
     #[inline]
     pub fn vscroll(mut self, vscroll: bool) -> Self {
         self.scroll_options.vscroll = vscroll;

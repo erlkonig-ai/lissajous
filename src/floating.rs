@@ -328,7 +328,9 @@ fn draw_card_chrome(
         ),
     );
 
-    let mut builder = egui::UiBuilder::new().max_rect(max_rect);
+    let mut builder = egui::UiBuilder::new().max_rect(max_rect).ui_stack_info(
+        crate::card_ctx::card_placement_info(crate::card_ctx::CardPlacement::Floating),
+    );
     if let Some(body_id) = body_id {
         builder = builder.id(body_id);
     }

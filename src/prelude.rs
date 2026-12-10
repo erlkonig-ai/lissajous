@@ -5,8 +5,10 @@ pub use crate::widgets::map::{
 };
 
 // Re-export macros and helpers
+pub use crate::card_ctx::card_placement;
 pub use crate::card_ctx::module_height;
 pub use crate::card_ctx::span_width;
+pub use crate::card_ctx::CardPlacement;
 pub use crate::card_ctx::FloatResponse;
 pub use crate::card_ctx::Grid;
 pub use crate::card_ctx::GRID_COLUMNS;

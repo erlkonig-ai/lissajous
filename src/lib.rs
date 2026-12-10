@@ -1393,11 +1393,13 @@ fn draw_card_body(
                 let mut ctx = CardCtx::new(ui, store);
                 card.draw(&mut ctx);
             };
+            let mut builder = egui::UiBuilder::new().ui_stack_info(
+                card_ctx::card_placement_info(card_ctx::CardPlacement::Inline),
+            );
             if let Some(body_id) = body_id {
-                ui.scope_builder(egui::UiBuilder::new().id(body_id), draw);
-            } else {
-                draw(ui);
+                builder = builder.id(body_id);
             }
+            ui.scope_builder(builder, draw);
         });
 
     if let Some(restore) = restore_clip {
@@ -2168,5 +2170,143 @@ mod notebook_state_tests {
             graph_rect_slot.lock().unwrap().is_some(),
             "section expanded while detached must remain open after docking"
         );
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn card_placement_tag_propagates_to_nested_ui_and_steers_table_vscroll_default() {
+        use crate::card_ctx::{card_placement, CardPlacement};
+        use crate::widgets::{Column, TableBuilder};
+        use std::sync::Mutex;
+
+        #[derive(Default, Clone, Copy)]
+        struct Observed {
+            placement: Option<CardPlacement>,
+            default_vscroll: Option<bool>,
+            override_true: Option<bool>,
+            override_false: Option<bool>,
+            top_left: Option<egui::Pos2>,
+        }
+
+        let slot = Arc::new(Mutex::new(Observed::default()));
+        let slot_in = Arc::clone(&slot);
+
+        let context = egui::Context::default();
+        let mut notebook = NotebookConfig::new("Placement test")
+            .without_editor()
+            .embedded(&context, move |nb| {
+                let slot_card = Arc::clone(&slot_in);
+                nb.view(move |ctx| {
+                    let top_left = ctx.ui_mut().cursor().min;
+                    ctx.vertical(|ctx| {
+                        ctx.horizontal(|ctx| {
+                            let ui = ctx.ui_mut();
+                            let placement = card_placement(ui);
+                            let default_vscroll = TableBuilder::new(ui).vscroll_enabled();
+                            let override_true =
+                                TableBuilder::new(ui).vscroll(true).vscroll_enabled();
+                            let override_false =
+                                TableBuilder::new(ui).vscroll(false).vscroll_enabled();
+                            TableBuilder::new(ui)
+                                .column(Column::remainder().at_least(120.0))
+                                .body(|mut body| {
+                                    body.row(20.0, |mut row| {
+                                        row.col(|ui| {
+                                            ui.label("row 0");
+                                        });
+                                    });
+                                });
+                            *slot_card.lock().unwrap() = Observed {
+                                placement,
+                                default_vscroll: Some(default_vscroll),
+                                override_true: Some(override_true),
+                                override_false: Some(override_false),
+                                top_left: Some(top_left),
+                            };
+                        });
+                    });
+                });
+            });
+
+        fn run_nb(context: &egui::Context, notebook: &mut Notebook, events: Vec<egui::Event>) {
+            let mut raw = egui::RawInput::default();
+            raw.screen_rect = Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1400.0, 900.0),
+            ));
+            raw.events = events;
+            let _ = context.run_ui(raw, |ui| notebook.show(ui, None));
+        }
+        fn click_nb(context: &egui::Context, notebook: &mut Notebook, pos: egui::Pos2) {
+            run_nb(context, notebook, vec![egui::Event::PointerMoved(pos)]);
+            run_nb(
+                context,
+                notebook,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            run_nb(
+                context,
+                notebook,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            run_nb(context, notebook, vec![egui::Event::PointerMoved(pos)]);
+            run_nb(context, notebook, vec![]);
+        }
+
+        // 1. Inline card: nested ui sees Inline and TableBuilder defaults vscroll=false.
+        run_nb(&context, &mut notebook, vec![]);
+        run_nb(&context, &mut notebook, vec![]);
+        let inline = *slot.lock().unwrap();
+        assert_eq!(inline.placement, Some(CardPlacement::Inline));
+        assert_eq!(inline.default_vscroll, Some(false));
+        assert_eq!(inline.override_true, Some(true));
+        assert_eq!(inline.override_false, Some(false));
+
+        // 2. Detach card -> nested ui sees Floating and TableBuilder defaults vscroll=true.
+        let docked_tl = inline.top_left.unwrap();
+        let detach_tab = egui::pos2(NOTEBOOK_COLUMN_WIDTH + 10.0, docked_tl.y + 20.0);
+        click_nb(&context, &mut notebook, detach_tab);
+        let floating = *slot.lock().unwrap();
+        assert_eq!(floating.placement, Some(CardPlacement::Floating));
+        assert_eq!(floating.default_vscroll, Some(true));
+        assert_eq!(floating.override_true, Some(true));
+        assert_eq!(floating.override_false, Some(false));
+
+        // 3. Dock card back -> returns to Inline and vscroll=false.
+        let float_tl = floating.top_left.unwrap();
+        let handle = egui::pos2(float_tl.x + 120.0, float_tl.y + 6.0);
+        click_nb(&context, &mut notebook, handle);
+        let redocked = *slot.lock().unwrap();
+        assert_eq!(redocked.placement, Some(CardPlacement::Inline));
+        assert_eq!(redocked.default_vscroll, Some(false));
+
+        // 4. Outside any notebook card -> placement is None and vscroll keeps default true.
+        let standalone_ctx = egui::Context::default();
+        let mut outside = (Some(CardPlacement::Inline), false);
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(400.0, 200.0),
+        ));
+        let _ = standalone_ctx.run_ui(raw, |ui| {
+            outside = (card_placement(ui), TableBuilder::new(ui).vscroll_enabled());
+        });
+        assert_eq!(outside, (None, true));
     }
 }

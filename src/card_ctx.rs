@@ -70,6 +70,38 @@ pub fn set_default_section_open(ctx: &egui::Context, open: bool) {
     ctx.data_mut(|d| d.insert_temp(section_default_open_id(), open));
 }
 
+/// Where a card is currently mounted in the notebook.
+///
+/// Attached to every card body's [`egui::UiStackInfo`] via
+/// [`egui::UiStackInfo::with_tag_value`] so deeply nested widgets (such as
+/// [`crate::widgets::TableBuilder`]) can read their placement from any
+/// descendant `&egui::Ui` without passing a flag through intermediate wrappers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardPlacement {
+    /// Mounted in the notebook's main scrolling column.
+    Inline,
+    /// Detached onto a floating card surface.
+    Floating,
+}
+
+/// Tag key used on [`egui::UiStackInfo::tags`] to carry [`CardPlacement`].
+pub const CARD_PLACEMENT_TAG: &str = "gorbie_card_placement";
+
+pub(crate) fn card_placement_info(placement: CardPlacement) -> egui::UiStackInfo {
+    egui::UiStackInfo::default().with_tag_value(CARD_PLACEMENT_TAG, placement)
+}
+
+/// Read the nearest enclosing card's [`CardPlacement`] from any descendant
+/// `egui::Ui`. Returns `None` outside a Lissajous notebook card.
+pub fn card_placement(ui: &egui::Ui) -> Option<CardPlacement> {
+    ui.stack().iter().find_map(|stack| {
+        stack
+            .tags()
+            .get_downcast::<CardPlacement>(CARD_PLACEMENT_TAG)
+            .copied()
+    })
+}
+
 /// Card-scoped context that threads the state store through all nested layouts.
 ///
 /// `CardCtx` wraps an `egui::Ui` and provides layout methods that pass
@@ -94,6 +126,12 @@ impl<'a> CardCtx<'a> {
     /// Returns a reference to the backing state store.
     pub fn store(&self) -> &state::StateStore {
         self.store
+    }
+
+    /// Returns whether this card is currently mounted [`CardPlacement::Inline`]
+    /// in the notebook column or detached as [`CardPlacement::Floating`].
+    pub fn placement(&self) -> Option<CardPlacement> {
+        card_placement(self.ui)
     }
 
     /// Access the underlying `egui::Ui` directly.
