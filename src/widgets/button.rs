@@ -896,6 +896,7 @@ mod tests {
     #[test]
     fn choice_toggle_draws_dense_sharp_floating_paper_buttons_without_recessed_rail() {
         let ctx = egui::Context::default();
+        ctx.set_fonts(crate::themes::industrial_fonts());
         ctx.set_style(crate::themes::industrial_light());
         let mut selected = 1usize;
         let mut raw = egui::RawInput::default();
