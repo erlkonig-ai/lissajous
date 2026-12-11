@@ -984,7 +984,7 @@ impl Slider<'_> {
             };
             let handle_rect = Rect::from_center_size(center, handle_size);
             let shadow_rect = Rect::from_center_size(center + gstyle.shadow_offset, handle_size);
-            let handle_rounding = 2.0;
+            let handle_rounding = 0.0;
 
             painter.rect_filled(shadow_rect, handle_rounding, gstyle.shadow);
             painter.rect(

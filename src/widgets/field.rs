@@ -176,27 +176,8 @@ fn paint_field_frame(
     );
 }
 
-fn field_ink_color(fill: Color32, dark_mode: bool) -> Color32 {
-    if fill == crate::themes::ral(6005) {
-        return crate::themes::ral(6027);
-    }
-    let luma =
-        0.2126 * f32::from(fill.r()) + 0.7152 * f32::from(fill.g()) + 0.0722 * f32::from(fill.b());
-    if luma < 128.0 {
-        crate::themes::ral(9010)
-    } else if dark_mode {
-        crate::themes::ral(9011)
-    } else {
-        crate::themes::ral(9011)
-    }
-}
-
-fn lcd_ink_color(dark_mode: bool) -> Color32 {
-    if dark_mode {
-        crate::themes::ral(6027)
-    } else {
-        crate::themes::ral(9011)
-    }
+fn field_ink_color(fill: Color32) -> Color32 {
+    crate::themes::contrast_ink(fill)
 }
 
 fn singleline_margin(ui: &Ui, row_height: f32) -> Margin {
@@ -746,7 +727,7 @@ fn lcd_text_edit(
 /// ```
 pub fn lcd_readout(ui: &mut Ui, text: &str, ink: Option<Color32>) -> Response {
     let gstyle = GorbieNumberFieldStyle::from(ui.style().as_ref());
-    let text_color = ink.unwrap_or_else(|| lcd_ink_color(ui.visuals().dark_mode));
+    let text_color = ink.unwrap_or_else(|| field_ink_color(gstyle.fill));
 
     let font_id = lcd_font_id(ui);
     let row_height = ui.fonts_mut(|fonts| fonts.row_height(&font_id));
@@ -898,14 +879,13 @@ impl<Num: egui::emath::Numeric> Widget for NumberField<'_, Num> {
         let gstyle =
             gorbie_style.unwrap_or_else(|| GorbieNumberFieldStyle::from(ui.style().as_ref()));
 
-        let dark_mode = ui.visuals().dark_mode;
         let outline = gstyle.outline;
         let fill = if enabled {
             gstyle.fill
         } else {
             crate::themes::blend(gstyle.fill, ui.visuals().window_fill, 0.65)
         };
-        let ink = field_ink_color(gstyle.fill, dark_mode);
+        let ink = field_ink_color(gstyle.fill);
         let text_color = if enabled {
             ink
         } else {
@@ -1253,7 +1233,7 @@ impl Widget for TextField<'_> {
             crate::themes::blend(gstyle.fill, ui.visuals().window_fill, 0.65)
         };
 
-        let ink = field_ink_color(gstyle.fill, ui.visuals().dark_mode);
+        let ink = field_ink_color(gstyle.fill);
         let text_color = if enabled {
             ink
         } else {

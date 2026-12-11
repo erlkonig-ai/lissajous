@@ -13,11 +13,7 @@ pub fn row_label(ui: &mut Ui, text: impl Into<WidgetText>) -> Response {
 
     if ui.is_rect_visible(rect) {
         let placement = Align2::LEFT_CENTER.align_size_within_rect(galley.size(), rect);
-        let text_color = if ui.visuals().dark_mode {
-            crate::themes::ral(6027)
-        } else {
-            crate::themes::ral(9011)
-        };
+        let text_color = ui.visuals().widgets.noninteractive.fg_stroke.color;
         let galley_pos = placement.min - galley.rect.min.to_vec2();
         ui.painter()
             .with_clip_rect(rect)

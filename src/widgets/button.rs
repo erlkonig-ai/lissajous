@@ -219,25 +219,18 @@ impl Widget for Button<'_> {
             egui::StrokeKind::Inside,
         );
 
-        let luma = 0.2126 * f32::from(base_fill.r())
-            + 0.7152 * f32::from(base_fill.g())
-            + 0.0722 * f32::from(base_fill.b());
-        let text_color = if luma < 128.0 {
-            crate::themes::ral(9010)
-        } else {
-            crate::themes::ral(9011)
-        };
+        let text_color = crate::themes::contrast_ink(base_fill);
         let text_pos = pos2(
             body_rect.center().x - galley.size().x / 2.0,
             body_rect.center().y - galley.size().y / 2.0,
         );
         painter.galley(text_pos, galley, text_color);
 
-        // LED indicator.
+        // Highlight line along the top edge.
         if light.is_some() || toggled_on {
-            let led_height = 4.0;
-            let led_inset_x = 2.0;
-            let led_inset_y = 2.0;
+            let led_height = 3.0;
+            let led_inset_x = 1.0;
+            let led_inset_y = 1.0;
             let led_rect = Rect::from_min_max(
                 pos2(
                     body_rect.left() + led_inset_x,
@@ -256,7 +249,7 @@ impl Widget for Button<'_> {
                         gstyle.shadow // dim
                     }
                 });
-                painter.rect_filled(led_rect, 1.0, led_fill);
+                painter.rect_filled(led_rect, 0.0, led_fill);
             }
         }
 
@@ -486,10 +479,11 @@ where
         let dot_radius = (indicator_rect.height() * 0.22).at_least(2.0);
         painter.circle_filled(indicator_rect.center(), dot_radius, dot_color);
 
+        let page_ink = visuals.widgets.noninteractive.fg_stroke.color;
         let text_color = if enabled {
-            crate::themes::ral(9011)
+            page_ink
         } else {
-            crate::themes::blend(crate::themes::ral(9011), visuals.window_fill, 0.55)
+            crate::themes::blend(page_ink, visuals.window_fill, 0.55)
         };
         let text_pos = pos2(
             indicator_rect_up.right() + gap,
@@ -867,10 +861,11 @@ where
                 }
             }
 
+            let ink = crate::themes::contrast_ink(fill);
             let text_color = if enabled {
-                crate::themes::ral(9011)
+                ink
             } else {
-                crate::themes::blend(crate::themes::ral(9011), fill, 0.55)
+                crate::themes::blend(ink, fill, 0.55)
             };
 
             let text_pos = pos2(
@@ -879,9 +874,9 @@ where
             );
             painter.galley(text_pos, galley, text_color);
 
-            let led_height = 4.0;
-            let led_inset_x = 2.0;
-            let led_inset_y = 2.0;
+            let led_height = 3.0;
+            let led_inset_x = 1.0;
+            let led_inset_y = 1.0;
             let led_rect = Rect::from_min_max(
                 pos2(
                     face_rect.left() + led_inset_x,
@@ -901,7 +896,7 @@ where
                 if !enabled {
                     led_fill = crate::themes::blend(led_fill, ui.visuals().window_fill, 0.6);
                 }
-                painter.rect_filled(led_rect, 1, led_fill);
+                painter.rect_filled(led_rect, 0, led_fill);
             }
         };
 

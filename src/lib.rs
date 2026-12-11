@@ -854,7 +854,10 @@ impl Notebook {
 
 impl eframe::App for Notebook {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        self.show(ui, frame.wgpu_render_state().map(|state| state.target_format));
+        self.show(
+            ui,
+            frame.wgpu_render_state().map(|state| state.target_format),
+        );
     }
 }
 
@@ -864,7 +867,11 @@ impl Notebook {
     /// `target_format` must match the host's egui GPU pass for custom paint
     /// callbacks. The host handles platform output and schedules egui repaint
     /// requests, including those issued by background cell work.
-    pub fn show(&mut self, ui: &mut egui::Ui, target_format: Option<egui_wgpu::wgpu::TextureFormat>) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        target_format: Option<egui_wgpu::wgpu::TextureFormat>,
+    ) {
         let ctx = ui.ctx().clone();
         // Publish the wgpu colour-target format so custom 3D cards can
         // build pipelines that match egui's pass (see
@@ -1393,9 +1400,9 @@ fn draw_card_body(
                 let mut ctx = CardCtx::new(ui, store);
                 card.draw(&mut ctx);
             };
-            let mut builder = egui::UiBuilder::new().ui_stack_info(
-                card_ctx::card_placement_info(card_ctx::CardPlacement::Inline),
-            );
+            let mut builder = egui::UiBuilder::new().ui_stack_info(card_ctx::card_placement_info(
+                card_ctx::CardPlacement::Inline,
+            ));
             if let Some(body_id) = body_id {
                 builder = builder.id(body_id);
             }
@@ -1475,7 +1482,7 @@ fn paint_hatching(painter: &egui::Painter, rect: egui::Rect, color: egui::Color3
 
 pub(crate) fn show_postit_tooltip(ui: &egui::Ui, response: &egui::Response, text: &str) {
     let outline = ui.visuals().widgets.noninteractive.bg_stroke.color;
-    let shadow_color = crate::themes::ral(9004);
+    let shadow_color = ui.visuals().widgets.noninteractive.fg_stroke.color;
     let shadow = egui::epaint::Shadow {
         offset: [4, 4],
         blur: 0,
@@ -1515,12 +1522,7 @@ fn paint_card_tab_button(
 ) {
     let outline = ui.visuals().widgets.noninteractive.bg_stroke.color;
     let stroke = egui::Stroke::new(1.0, outline);
-    let rounding = egui::CornerRadius {
-        nw: 0,
-        ne: 4,
-        sw: 0,
-        se: 4,
-    };
+    let rounding = egui::CornerRadius::ZERO;
     let rect = if response.hovered() || response.has_focus() {
         egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x + pull_out, rect.max.y))
     } else {
@@ -1530,10 +1532,11 @@ fn paint_card_tab_button(
     ui.painter().rect_filled(rect, rounding, fill);
     ui.painter()
         .rect_stroke(rect, rounding, stroke, egui::StrokeKind::Inside);
+    let ink = crate::themes::contrast_ink(fill);
     let text_color = if response.enabled() {
-        crate::themes::ral(9011)
+        ink
     } else {
-        crate::themes::blend(crate::themes::ral(9011), fill, 0.55)
+        crate::themes::blend(ink, fill, 0.55)
     };
     ui.painter().text(
         rect.center(),
@@ -1558,22 +1561,34 @@ mod notebook_state_tests {
         let context = egui::Context::default();
         let initialized = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = initialized.clone();
-        let mut notebook = NotebookConfig::new("embedded fixture").without_editor()
+        let mut notebook = NotebookConfig::new("embedded fixture")
+            .without_editor()
             .embedded(&context, move |nb| {
-                nb.state("fixture", || {
-                    count.fetch_add(1, Ordering::Relaxed);
-                    0_usize
-                }, |ctx, value| { *value += 1; ctx.label(value.to_string()); });
+                nb.state(
+                    "fixture",
+                    || {
+                        count.fetch_add(1, Ordering::Relaxed);
+                        0_usize
+                    },
+                    |ctx, value| {
+                        *value += 1;
+                        ctx.label(value.to_string());
+                    },
+                );
             });
         for format in [Some(egui_wgpu::wgpu::TextureFormat::Rgba8Unorm), None] {
             let output = context.run_ui(egui::RawInput::default(), |ui| notebook.show(ui, format));
             assert_eq!(wgpu_target_format(&context), format);
-            assert!(!output.viewport_output.values().any(|viewport| viewport.commands.iter()
+            assert!(!output.viewport_output.values().any(|viewport| viewport
+                .commands
+                .iter()
                 .any(|command| matches!(command, egui::ViewportCommand::Close))));
         }
         assert_eq!(initialized.load(Ordering::Relaxed), 1);
         drop(notebook);
-        let _ = context.run_ui(egui::RawInput::default(), |ui| { ui.label("host still alive"); });
+        let _ = context.run_ui(egui::RawInput::default(), |ui| {
+            ui.label("host still alive");
+        });
     }
 
     #[test]
@@ -1613,20 +1628,30 @@ mod notebook_state_tests {
 
     #[test]
     fn state_retains_a_non_copy_resource_from_a_consuming_initializer() {
-        struct Resource { text: String }
-        let mut core = NotebookCore::new(NotebookConfig::new("resource-state-test"), Box::new(|_| {}));
+        struct Resource {
+            text: String,
+        }
+        let mut core =
+            NotebookCore::new(NotebookConfig::new("resource-state-test"), Box::new(|_| {}));
         let initializations = Cell::new(0);
         let mut previous = None;
         for label in ["first", "must not replace"] {
             let owned = Box::new(label.to_owned());
             let count = &initializations;
             let mut notebook = core.build_notebook();
-            let state = notebook.state("resource", move || {
-                count.set(count.get() + 1);
-                Resource { text: *owned }
-            }, |_, _| {});
-            if let Some(previous) = previous { assert_eq!(state.id(), previous); }
-            else { state.read_mut(&notebook).text.push_str(" retained"); }
+            let state = notebook.state(
+                "resource",
+                move || {
+                    count.set(count.get() + 1);
+                    Resource { text: *owned }
+                },
+                |_, _| {},
+            );
+            if let Some(previous) = previous {
+                assert_eq!(state.id(), previous);
+            } else {
+                state.read_mut(&notebook).text.push_str(" retained");
+            }
             previous = Some(state.id());
             assert_eq!(state.read(&notebook).text, "first retained");
         }
@@ -1644,7 +1669,14 @@ mod notebook_state_tests {
         assert_eq!(right.read(&notebook).as_str(), "other type");
         let initialized = Cell::new(false);
         let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            notebook.state("left", || { initialized.set(true); String::new() }, |_, _| {});
+            notebook.state(
+                "left",
+                || {
+                    initialized.set(true);
+                    String::new()
+                },
+                |_, _| {},
+            );
         }));
         assert!(failure.is_err());
         assert!(!initialized.get());
@@ -1654,12 +1686,16 @@ mod notebook_state_tests {
     #[test]
     fn state_preserves_caller_location_and_card_identity_across_rebuilds() {
         fn draw(_: &mut CardCtx<'_>, _: &mut String) {}
-        fn declare(notebook: &mut NotebookCtx, init: impl FnOnce() -> String) -> (state::StateId<String>, u32) {
+        fn declare(
+            notebook: &mut NotebookCtx,
+            init: impl FnOnce() -> String,
+        ) -> (state::StateId<String>, u32) {
             let line = line!() + 1;
             let state = notebook.state("stable", init, draw);
             (state, line)
         }
-        let mut core = NotebookCore::new(NotebookConfig::new("identity-state-test"), Box::new(|_| {}));
+        let mut core =
+            NotebookCore::new(NotebookConfig::new("identity-state-test"), Box::new(|_| {}));
         let (first, source, identity) = {
             let mut notebook = core.build_notebook();
             let (state, line) = declare(&mut notebook, || String::from("retained"));
@@ -1678,12 +1714,19 @@ mod notebook_state_tests {
 
     #[test]
     fn stateful_card_helper_is_lazy_and_forwards_the_call_site() {
-        let mut core = NotebookCore::new(NotebookConfig::new("helper-state-test"), Box::new(|_| {}));
+        let mut core =
+            NotebookCore::new(NotebookConfig::new("helper-state-test"), Box::new(|_| {}));
         let mut notebook = core.build_notebook();
         let line = line!() + 1;
-        let first = cards::stateful_card(&mut notebook, "shared", || String::from("first"), |_, _| {});
+        let first =
+            cards::stateful_card(&mut notebook, "shared", || String::from("first"), |_, _| {});
         assert_eq!(notebook.cards[0].source.as_ref().unwrap().line, line);
-        let second = cards::stateful_card(&mut notebook, "shared", || panic!("not lazy"), |_, _: &mut String| {});
+        let second = cards::stateful_card(
+            &mut notebook,
+            "shared",
+            || panic!("not lazy"),
+            |_, _: &mut String| {},
+        );
         assert_eq!(first, second);
         assert_eq!(first.read(&notebook).as_str(), "first");
     }
@@ -1867,9 +1910,8 @@ mod notebook_state_tests {
                         painter.circle_filled(p1, 4.0, graph_color);
                         painter.circle_filled(p2, 4.0, graph_color);
 
-                        let page_float_id = ctx.push_id("page-1", |ctx| {
-                            ctx.ui_mut().id().with("gorbie_float")
-                        });
+                        let page_float_id =
+                            ctx.push_id("page-1", |ctx| ctx.ui_mut().id().with("gorbie_float"));
 
                         let mut p = probe_draw.lock().unwrap();
                         p.graph_rect = Some(rect);
@@ -1887,7 +1929,10 @@ mod notebook_state_tests {
         let out0 = run_frame(&context, &mut notebook, vec![]);
         assert_eq!(visible_circles(&out0.shapes, graph_color).len(), 0);
         let docked_top_left = probe.lock().unwrap().card_top_left.unwrap();
-        assert!(docked_top_left.x < 10.0, "starts docked: {docked_top_left:?}");
+        assert!(
+            docked_top_left.x < 10.0,
+            "starts docked: {docked_top_left:?}"
+        );
 
         // 2. Click the "Knowledge" section header to open it while docked.
         let header_click = egui::pos2(docked_top_left.x + 120.0, docked_top_left.y + 30.0);

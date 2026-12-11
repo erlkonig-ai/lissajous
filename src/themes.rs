@@ -184,19 +184,21 @@ pub struct GorbieNumberFieldStyle {
 
 /// Return a `GorbieSliderStyle` preset for light/dark mode based on our base tokens.
 ///
-/// This is the base every widget-family style is built from, and it spans two
-/// different surfaces, which is why some fields invert and others do not:
+/// This is the base every widget-family style is built from. Every floating
+/// control uses the page's own surface (`background`) lifted by a crisp
+/// drop-block in the page's own ink (`foreground`), matching detached floating
+/// cards (`floating.rs`):
 ///
 /// * `rail_bg` is the milled groove, drawn on the **page**, so it is the page ink
 ///   and inverts with the theme (16.03:1 against the page at both poles).
 /// * `rail_fill` is the slider's ink — trailing fill, slot rim, knob rim, notches
-///   and tick marks. RAL 2005 is the one value that clears 3:1 in all four roles:
-///   page 3.60/4.46, groove 4.46/3.60, keycap 3.56.
-/// * `outline` and `knob` are measured against the **keycap**, not the page, so
-///   they are theme-invariant: RAL 9011 on RAL 9003 is 15.89:1 at both poles.
-/// * `shadow` is `blend(background, foreground, 0.50)`, the fixed point of the
-///   theme inversion — one hex (#8A8B86) at both poles, 3.23 light / 4.96 dark
-///   against the page and 3.20 against the keycap it lifts.
+///   and tick marks. RAL 2005 clears 3:1 in all four roles:
+///   page 3.60/4.46, groove 4.46/3.60.
+/// * `knob` is the floating paper surface (`background`), bordered by the page
+///   hairline (`blend(foreground, background, 0.45)`).
+/// * `shadow` is `foreground`, the same printer's drop-block token detached
+///   floating cards use — graphite under bone, bone under graphite (16.03:1 at
+///   both poles).
 pub fn slider_style(dark_mode: bool) -> GorbieSliderStyle {
     let foreground = if dark_mode { ral(9010) } else { ral(9011) };
     let background = if dark_mode { ral(9011) } else { ral(9010) };
@@ -204,11 +206,23 @@ pub fn slider_style(dark_mode: bool) -> GorbieSliderStyle {
     GorbieSliderStyle {
         rail_bg: foreground,
         rail_fill: ral(2005),
-        knob: ral(9003),
-        outline: ral(9011),
-        shadow: blend(background, foreground, 0.50),
+        knob: background,
+        outline: blend(foreground, background, 0.45),
+        shadow: foreground,
         shadow_offset: egui::vec2(2.0, 2.0),
         knob_extra_radius: 0.0,
+    }
+}
+
+/// Choose the high-contrast page ink (`RAL 9010` Bone or `RAL 9011` Graphite)
+/// for text or glyphs painted over `fill`.
+pub fn contrast_ink(fill: Color32) -> Color32 {
+    let luma =
+        0.2126 * f32::from(fill.r()) + 0.7152 * f32::from(fill.g()) + 0.0722 * f32::from(fill.b());
+    if luma < 128.0 {
+        ral(9010)
+    } else {
+        ral(9011)
     }
 }
 
@@ -306,12 +320,12 @@ impl From<&Style> for GorbieButtonStyle {
     fn from(style: &Style) -> Self {
         let base = GorbieSliderStyle::from(style);
         Self {
-            fill: base.knob,
-            outline: base.outline,
+            fill: style.visuals.window_fill,
+            outline: style.visuals.widgets.noninteractive.bg_stroke.color,
             accent: style.visuals.selection.stroke.color,
-            shadow: base.shadow,
+            shadow: style.visuals.widgets.noninteractive.fg_stroke.color,
             shadow_offset: base.shadow_offset,
-            rounding: 2.0,
+            rounding: 0.0,
         }
     }
 }
@@ -319,15 +333,20 @@ impl From<&Style> for GorbieButtonStyle {
 impl From<&Style> for GorbieToggleButtonStyle {
     fn from(style: &Style) -> Self {
         let base = GorbieSliderStyle::from(style);
+        let page = style.visuals.window_fill;
+        let ink = style.visuals.widgets.noninteractive.fg_stroke.color;
         Self {
-            fill: base.knob,
-            outline: base.outline,
+            fill: page,
+            outline: style.visuals.widgets.noninteractive.bg_stroke.color,
             accent: style.visuals.selection.stroke.color,
-            shadow: base.shadow,
+            shadow: ink,
             shadow_offset: base.shadow_offset,
-            rounding: 2.0,
-            // The LED rail sits on the keycap, not the page, so it does not invert.
-            rail_bg: ral(9004),
+            rounding: 0.0,
+            rail_bg: if style.visuals.dark_mode {
+                ral(9004)
+            } else {
+                blend(page, ink, 0.14)
+            },
             led_on: button_light_on(),
             led_off_towards_fill: 0.25,
         }
@@ -337,16 +356,21 @@ impl From<&Style> for GorbieToggleButtonStyle {
 impl From<&Style> for GorbieChoiceToggleStyle {
     fn from(style: &Style) -> Self {
         let base = GorbieSliderStyle::from(style);
+        let page = style.visuals.window_fill;
+        let ink = style.visuals.widgets.noninteractive.fg_stroke.color;
         Self {
-            fill: base.knob,
-            outline: base.outline,
+            fill: page,
+            outline: style.visuals.widgets.noninteractive.bg_stroke.color,
             accent: style.visuals.selection.stroke.color,
-            shadow: base.shadow,
+            shadow: ink,
             shadow_offset: base.shadow_offset,
-            slot_rounding: 2.0,
-            segment_rounding: 2,
-            // The LED rail sits on the keycap, not the page, so it does not invert.
-            rail_bg: ral(9004),
+            slot_rounding: 0.0,
+            segment_rounding: 0,
+            rail_bg: if style.visuals.dark_mode {
+                ral(9004)
+            } else {
+                blend(page, ink, 0.08)
+            },
             segment_gap: 2.0,
             led_on: button_light_on(),
             led_off_towards_fill: 0.25,
@@ -357,15 +381,16 @@ impl From<&Style> for GorbieChoiceToggleStyle {
 impl From<&Style> for GorbieRadioStyle {
     fn from(style: &Style) -> Self {
         let base = GorbieSliderStyle::from(style);
+        let page = style.visuals.window_fill;
+        let ink = style.visuals.widgets.noninteractive.fg_stroke.color;
         Self {
-            fill: base.knob,
-            outline: base.outline,
+            fill: page,
+            outline: style.visuals.widgets.noninteractive.bg_stroke.color,
             accent: style.visuals.selection.stroke.color,
-            shadow: base.shadow,
+            shadow: ink,
             shadow_offset: base.shadow_offset,
-            rounding: 2.0,
-            // The indicator rail sits on the keycap, not the page, so it does not invert.
-            rail_bg: ral(9004),
+            rounding: 0.0,
+            rail_bg: blend(page, ink, 0.28),
             indicator_on: button_light_on(),
             indicator_off_towards_fill: 0.25,
         }
@@ -402,31 +427,33 @@ impl From<&Style> for GorbieHistogramStyle {
 impl From<&Style> for GorbieTextFieldStyle {
     fn from(style: &Style) -> Self {
         let dark_mode = style.visuals.dark_mode;
+        let page = style.visuals.window_fill;
+        let ink = style.visuals.widgets.noninteractive.fg_stroke.color;
         Self {
-            // The LCD well is the one place a `dark_mode` branch is honest: it is a lit
-            // panel, not a page surface. RAL 6005 keeps the field *green* at both poles
-            // (mint-on-graphite <-> mint-on-moss) where RAL 9004 measured 1.29:1 on the
-            // graphite page. Ink is `lcd_ink_color` in `widgets/field.rs`: RAL 9011 on
-            // 6027 = 8.27:1 light, RAL 6027 on 6005 = 5.43:1 dark.
-            fill: if dark_mode { ral(6005) } else { ral(6027) },
-            outline: if dark_mode { ral(6027) } else { ral(9011) },
+            // Subtle recessed plate well: pale paper wash on bone, RAL 9004
+            // charcoal on graphite, sitting flush beneath floating paper buttons.
+            fill: if dark_mode {
+                ral(9004)
+            } else {
+                blend(page, ink, 0.045)
+            },
+            outline: blend(page, ink, if dark_mode { 0.30 } else { 0.34 }),
             accent: style.visuals.selection.stroke.color,
             rounding: 0.0,
-            scanline_height: 3.0,
+            scanline_height: 2.0,
         }
     }
 }
 
 impl From<&Style> for GorbieNumberFieldStyle {
     fn from(style: &Style) -> Self {
-        let dark_mode = style.visuals.dark_mode;
+        let field = GorbieTextFieldStyle::from(style);
         Self {
-            // Same LCD well as `GorbieTextFieldStyle`; see there for the measurements.
-            fill: if dark_mode { ral(6005) } else { ral(6027) },
-            outline: if dark_mode { ral(6027) } else { ral(9011) },
-            accent: style.visuals.selection.stroke.color,
-            rounding: 0.0,
-            scanline_height: 3.0,
+            fill: field.fill,
+            outline: field.outline,
+            accent: field.accent,
+            rounding: field.rounding,
+            scanline_height: field.scanline_height,
         }
     }
 }
@@ -489,7 +516,7 @@ pub fn industrial(
     // rule should not outweigh the text it separates. This reverses the old ordering.
     let border = blend(foreground, background, 0.45);
     let weak_text = blend(foreground, background, 0.37);
-    let control_radius = 2.0;
+    let control_radius = 0.0;
     let container_radius = 0.0;
 
     let control_fill = background;
@@ -503,8 +530,8 @@ pub fn industrial(
     // lightness step up and sits at the invariant point: 3.97 light / 4.04 dark, i.e.
     // 99.1% / 100.9% of the 4.00:1 ceiling. Underlines are therefore not optional.
     let link = ral(5012);
-    // t = 0.50 is the fixed point of the inversion: one hex (#8A8B86) at both poles.
-    let popup_shadow_color = blend(background, foreground, 0.50);
+    // Same drop-block ink as detached floating cards (`floating.rs`).
+    let popup_shadow_color = foreground;
 
     base_visuals.window_fill = background;
     base_visuals.panel_fill = background;
@@ -651,7 +678,7 @@ pub fn industrial_dark() -> Style {
     style
 }
 
-/// Font definitions for the industrial theme (IosevkaGorbie + LCD).
+/// Font definitions for the industrial theme (IosevkaGorbie).
 pub fn industrial_fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
 
@@ -670,12 +697,6 @@ pub fn industrial_fonts() -> FontDefinitions {
             "../assets/fonts/IosevkaGorbie/IosevkaGorbie-Bold.ttf"
         ))),
     );
-    fonts.font_data.insert(
-        "LCD".to_owned(),
-        std::sync::Arc::new(FontData::from_static(include_bytes!(
-            "../assets/fonts/Jersey_15/Jersey15-Regular.ttf"
-        ))),
-    );
 
     fonts.families.clear();
     fonts
@@ -692,9 +713,10 @@ pub fn industrial_fonts() -> FontDefinitions {
         FontFamily::Name("IosevkaGorbieBold".into()),
         vec!["IosevkaGorbieBold".to_owned()],
     );
-    fonts
-        .families
-        .insert(FontFamily::Name("LCD".into()), vec!["LCD".to_owned()]);
+    fonts.families.insert(
+        FontFamily::Name("LCD".into()),
+        vec!["IosevkaGorbie".to_owned()],
+    );
 
     fonts
 }
@@ -730,7 +752,7 @@ pub fn industrial_text_styles() -> Vec<(TextStyle, FontId)> {
         ),
         (
             TextStyle::Name("LCD".into()),
-            FontId::new(20.0, FontFamily::Name("LCD".into())),
+            FontId::new(19.0, FontFamily::Name("IosevkaGorbie".into())),
         ),
         (
             TextStyle::Monospace,
@@ -745,4 +767,53 @@ pub fn industrial_text_styles() -> Vec<(TextStyle, FontId)> {
             FontId::new(13.0, FontFamily::Name("IosevkaGorbie".into())),
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn floating_paper_defaults_are_sharp_and_invert_shadow_like_floating_cards() {
+        for (dark, expected_page, expected_ink) in
+            [(false, ral(9010), ral(9011)), (true, ral(9011), ral(9010))]
+        {
+            let style = if dark {
+                industrial_dark()
+            } else {
+                industrial_light()
+            };
+            let btn = GorbieButtonStyle::from(&style);
+            let tog = GorbieToggleButtonStyle::from(&style);
+            let choice = GorbieChoiceToggleStyle::from(&style);
+            let radio = GorbieRadioStyle::from(&style);
+            let text = GorbieTextFieldStyle::from(&style);
+            let num = GorbieNumberFieldStyle::from(&style);
+
+            assert_eq!(btn.fill, expected_page);
+            assert_eq!(btn.shadow, expected_ink);
+            assert_eq!(btn.rounding, 0.0);
+            assert_eq!(tog.rounding, 0.0);
+            assert_eq!(choice.slot_rounding, 0.0);
+            assert_eq!(choice.segment_rounding, 0);
+            assert_eq!(radio.rounding, 0.0);
+            assert_eq!(text.rounding, 0.0);
+            assert_eq!(num.rounding, 0.0);
+            assert_eq!(style.visuals.popup_shadow.color, expected_ink);
+            assert_eq!(contrast_ink(btn.fill), expected_ink);
+            assert_eq!(contrast_ink(text.fill), expected_ink);
+            assert_ne!(
+                text.fill, btn.fill,
+                "text well must separate from button paper"
+            );
+        }
+
+        let styles = industrial_text_styles();
+        let lcd = styles
+            .iter()
+            .find(|(k, _)| *k == TextStyle::Name("LCD".into()))
+            .map(|(_, f)| f)
+            .expect("LCD text style");
+        assert_eq!(lcd.family, FontFamily::Name("IosevkaGorbie".into()));
+    }
 }
