@@ -199,9 +199,6 @@ name = "spatial_resolver"
 name = "spatial_pile_resolver"
 required-features = ["triblespace"]
 
-[[example]]
-name = "refined_dossier_preview"
-
 
 # Debug info was 94.7% of a debug binary here: the `trible` test binary
 # measured 1.97 GB, of which only 110 MB was code. Cargo never collects old
