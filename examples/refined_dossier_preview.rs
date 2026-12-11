@@ -1,17 +1,17 @@
-//! Side-by-side headless PNG comparison for Compass goal `37776fcf`:
-//! Card 0 = current Lissajous (teal LCD wells + Jersey15 pixel font + 2px shadow keycaps)
-//! Card 1 = refined `erlkonig.ai` dossier look (IosevkaGorbie everywhere, recessed paper/instrument
-//! wells, hairline borders, 1px stealth buttons, Traffic Orange focus/LED accents).
+//! 3-way headless PNG button comparison for Compass goal `37776fcf` (keeping the
+//! refined `erlkonig.ai` text boxes across all three cards):
+//! Card 0 = Refined text boxes + Original Lissajous keycaps (`ral(9003)` Signal White)
+//! Card 1 = Refined text boxes + Polarity keycaps (dark/light ink pole — zero extra colors)
+//! Card 2 = Refined text boxes + Floating paper buttons (page surface lifted by crisp 3px shadow)
 
 use std::path::PathBuf;
 use std::time::Duration;
 
 use egui::{vec2, Align, FontFamily, FontId, Layout, RichText, Stroke, TextStyle, Ui};
 use lissajous::themes::{
-    blend, button_light_on, ral, GorbieButtonStyle, GorbieNumberFieldStyle, GorbieTextFieldStyle,
-    Styled,
+    blend, ral, GorbieButtonStyle, GorbieNumberFieldStyle, GorbieTextFieldStyle, Styled,
 };
-use lissajous::widgets::{row_label, Button, NumberField, TextField};
+use lissajous::widgets::{Button, NumberField, TextField};
 use lissajous::{HeadlessTheme, NotebookConfig, NotebookCtx};
 
 struct DemoState {
@@ -76,21 +76,42 @@ fn refined_number_style(ui: &Ui) -> GorbieNumberFieldStyle {
     }
 }
 
-fn refined_button_style(ui: &Ui) -> GorbieButtonStyle {
+#[derive(Clone, Copy)]
+enum ButtonVariant {
+    OriginalKeycap,
+    PolarityKeycap,
+    FloatingPaper,
+}
+
+fn button_style_for(ui: &Ui, variant: ButtonVariant) -> Option<GorbieButtonStyle> {
     let dark = ui.visuals().dark_mode;
     let page = ui.visuals().panel_fill;
     let ink = ui.visuals().text_color();
-    GorbieButtonStyle {
-        fill: if dark {
-            ral(9004)
-        } else {
-            blend(page, ink, 0.025)
-        },
-        outline: blend(page, ink, if dark { 0.34 } else { 0.42 }),
-        accent: if dark { ral(2005) } else { ral(2009) },
-        shadow: blend(page, ink, if dark { 0.18 } else { 0.16 }),
-        shadow_offset: vec2(1.0, 1.0),
-        rounding: 0.0,
+    let accent = if dark { ral(2005) } else { ral(2009) };
+    match variant {
+        ButtonVariant::OriginalKeycap => None,
+        ButtonVariant::PolarityKeycap => Some(GorbieButtonStyle {
+            // Opposite light/dark pole: reduces color count to page + ink + accent.
+            fill: ink,
+            outline: if dark { ral(9010) } else { ral(9011) },
+            accent,
+            shadow: blend(page, ink, if dark { 0.28 } else { 0.34 }),
+            shadow_offset: vec2(2.0, 2.0),
+            rounding: 2.0,
+        }),
+        ButtonVariant::FloatingPaper => Some(GorbieButtonStyle {
+            // Floating paper card lifted above the recessed input wells.
+            fill: if dark { blend(page, ink, 0.08) } else { page },
+            outline: blend(page, ink, if dark { 0.45 } else { 0.65 }),
+            accent,
+            shadow: if dark {
+                egui::Color32::from_rgb(8, 8, 10)
+            } else {
+                blend(page, ink, 0.42)
+            },
+            shadow_offset: vec2(3.0, 3.0),
+            rounding: 2.0,
+        }),
     }
 }
 
@@ -115,7 +136,7 @@ fn render_secret_card(
     state: &mut DemoState,
     heading: &str,
     badge: &str,
-    refined: bool,
+    variant: ButtonVariant,
 ) {
     let page = ui.visuals().panel_fill;
     let ink = ui.visuals().text_color();
@@ -123,7 +144,7 @@ fn render_secret_card(
     let hairline = ui.visuals().widgets.noninteractive.bg_stroke.color;
     let dark = ui.visuals().dark_mode;
 
-    if refined {
+    {
         let style = ui.style_mut();
         style.text_styles.insert(
             TextStyle::Name("LCD".into()),
@@ -131,18 +152,10 @@ fn render_secret_card(
         );
     }
 
-    let tf_style = refined.then(|| refined_text_style(ui));
-    let nf_style = refined.then(|| refined_number_style(ui));
-    let btn_style = refined.then(|| refined_button_style(ui));
-    let led_color = if refined {
-        if dark {
-            ral(2005)
-        } else {
-            ral(2009)
-        }
-    } else {
-        button_light_on()
-    };
+    let tf_style = Some(refined_text_style(ui));
+    let nf_style = Some(refined_number_style(ui));
+    let btn_style = button_style_for(ui, variant);
+    let led_color = if dark { ral(2005) } else { ral(2009) };
 
     ui.horizontal(|ui| {
         ui.label(RichText::new(heading).heading().strong().color(ink));
@@ -160,11 +173,7 @@ fn render_secret_card(
             Layout::left_to_right(Align::Center),
             |ui| {
                 ui.set_min_size(vec2(label_w, 36.0));
-                if refined {
-                    ui.label(RichText::new(label).monospace().color(ink));
-                } else {
-                    row_label(ui, label);
-                }
+                ui.label(RichText::new(label).monospace().color(ink));
             },
         );
     };
@@ -278,14 +287,37 @@ fn render_theme(theme: HeadlessTheme, out_dir: PathBuf) {
     config
         .run(move |nb: &mut NotebookCtx| {
             let pad = lissajous::cards::DEFAULT_CARD_PADDING;
-            nb.state("current", DemoState::default, move |ctx, state| {
+            nb.state("original_keycaps", DemoState::default, move |ctx, state| {
                 ctx.with_padding(pad, |ui| {
-                    render_secret_card(ui, state, "Save login", "CURRENT · LCD", false);
+                    render_secret_card(
+                        ui,
+                        state,
+                        "Save login",
+                        "A · OLD KEYCAPS",
+                        ButtonVariant::OriginalKeycap,
+                    );
                 });
             });
-            nb.state("refined", DemoState::default, move |ctx, state| {
+            nb.state("polarity_keycaps", DemoState::default, move |ctx, state| {
                 ctx.with_padding(pad, |ui| {
-                    render_secret_card(ui, state, "Save login", "REFINED · DOSSIER", true);
+                    render_secret_card(
+                        ui,
+                        state,
+                        "Save login",
+                        "B · DARK / LIGHT POLE",
+                        ButtonVariant::PolarityKeycap,
+                    );
+                });
+            });
+            nb.state("floating_paper", DemoState::default, move |ctx, state| {
+                ctx.with_padding(pad, |ui| {
+                    render_secret_card(
+                        ui,
+                        state,
+                        "Save login",
+                        "C · FLOATING PAPER",
+                        ButtonVariant::FloatingPaper,
+                    );
                 });
             });
             nb.settled();
