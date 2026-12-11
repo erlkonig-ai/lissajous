@@ -406,7 +406,7 @@ where
             return response;
         }
 
-        let window_fill = ui.visuals().window_fill;
+        let visuals = ui.visuals();
         let outline = gstyle.outline;
         let shadow_color = gstyle.shadow;
 
@@ -877,7 +877,7 @@ mod tests {
     fn collect_rects(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::epaint::RectShape> {
         fn walk(shape: &egui::Shape, out: &mut Vec<egui::epaint::RectShape>) {
             match shape {
-                egui::Shape::Rect(r) => out.push(*r),
+                egui::Shape::Rect(r) => out.push(r.clone()),
                 egui::Shape::Vec(children) => {
                     for c in children {
                         walk(c, out);
