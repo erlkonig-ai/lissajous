@@ -1717,9 +1717,9 @@ mod notebook_state_tests {
         let mut core =
             NotebookCore::new(NotebookConfig::new("helper-state-test"), Box::new(|_| {}));
         let mut notebook = core.build_notebook();
+        let init = || String::from("first");
         let line = line!() + 1;
-        let first =
-            cards::stateful_card(&mut notebook, "shared", || String::from("first"), |_, _| {});
+        let first = cards::stateful_card(&mut notebook, "shared", init, |_, _| {});
         assert_eq!(notebook.cards[0].source.as_ref().unwrap().line, line);
         let second = cards::stateful_card(
             &mut notebook,
