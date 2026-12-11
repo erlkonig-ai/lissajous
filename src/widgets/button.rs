@@ -406,7 +406,7 @@ where
             return response;
         }
 
-        let visuals = ui.visuals();
+        let window_fill = ui.visuals().window_fill;
         let outline = gstyle.outline;
         let shadow_color = gstyle.shadow;
 
@@ -643,12 +643,11 @@ where
         let segment_count = options.len();
         let segment_gap = gstyle.segment_gap;
 
-        // With an explicit total width, divide it equally among segments
-        // (minus the inter-segment gaps). Otherwise each segment fits its
-        // own label.
+        // With an explicit total width, divide it equally among option buttons
+        // (minus the inter-button gaps and the trailing drop-block shadow).
         let explicit_segment_width = width_px.map(|total| {
             let gaps_total = segment_gap * segment_count.saturating_sub(1) as f32;
-            ((total - gaps_total) / segment_count.max(1) as f32).at_least(0.0)
+            ((total - gaps_total - shadow_inset.x) / segment_count.max(1) as f32).at_least(0.0)
         });
 
         let wrap_mode = Some(egui::TextWrapMode::Truncate);
@@ -707,36 +706,34 @@ where
             return response;
         }
 
-        let visuals = ui.visuals();
+        let window_fill = ui.visuals().window_fill;
         let outline = gstyle.outline;
         let accent = gstyle.accent;
         let shadow_color = gstyle.shadow;
 
         let base_fill = fill.unwrap_or(gstyle.fill);
-        let disabled_fill = crate::themes::blend(base_fill, visuals.window_fill, 0.65);
-        let disabled_slot_fill = crate::themes::blend(gstyle.rail_bg, visuals.window_fill, 0.65);
+        let rounding = gstyle.rounding;
 
-        let slot_rect =
+        let group_rect =
             Rect::from_min_max(outer_rect.min, outer_rect.max - shadow_inset).intersect(outer_rect);
-        let slot_fill = if enabled {
-            gstyle.rail_bg
-        } else {
-            disabled_slot_fill
-        };
 
-        let mut segment_slots = Vec::with_capacity(segment_count);
+        let mut segment_faces = Vec::with_capacity(segment_count);
         let mut segment_responses = Vec::with_capacity(segment_count);
 
         for idx in 0..segment_count {
-            let x0 = slot_rect.left() + idx as f32 * (segment_size.x + segment_gap);
-            let x1 = (x0 + segment_size.x).min(slot_rect.right());
+            let x0 = group_rect.left() + idx as f32 * (segment_size.x + segment_gap);
+            let x1 = (x0 + segment_size.x).min(group_rect.right());
 
-            let segment_slot =
-                Rect::from_min_max(pos2(x0, slot_rect.top()), pos2(x1, slot_rect.bottom()));
-            segment_slots.push(segment_slot);
+            let face_up =
+                Rect::from_min_max(pos2(x0, group_rect.top()), pos2(x1, group_rect.bottom()));
+            let hit_rect = Rect::from_min_max(
+                face_up.min,
+                pos2(face_up.right() + shadow_inset.x, outer_rect.bottom()),
+            );
+            segment_faces.push(face_up);
 
             let id = ui.make_persistent_id((response.id, "choice-toggle", idx));
-            segment_responses.push(ui.interact(segment_slot, id, Sense::click()));
+            segment_responses.push(ui.interact(hit_rect, id, Sense::click()));
         }
 
         let pointer_pressed = enabled && ui.input(|i| i.pointer.any_pressed());
@@ -771,54 +768,36 @@ where
             }
         }
 
-        let slot_rounding = gstyle.slot_rounding;
-        let segment_rounding = gstyle.segment_rounding;
+        let active_index = choices.iter().position(|choice| choice.value == *value);
         let painter = ui.painter();
 
-        painter.rect_filled(slot_rect, slot_rounding, slot_fill);
-        painter.rect_stroke(
-            slot_rect,
-            slot_rounding,
-            Stroke::new(1.0, outline),
-            egui::StrokeKind::Inside,
-        );
-
-        let segment_margin = shadow_offset.x.max(shadow_offset.y).max(2.0);
-
-        #[derive(Clone, Copy)]
-        struct MaskStroke {
-            left: bool,
-            right: bool,
-        }
-
-        let draw_segment = |face_up: Rect,
-                            rounding: egui::CornerRadius,
-                            mask_stroke: MaskStroke,
-                            galley: std::sync::Arc<egui::Galley>,
-                            hovered: bool,
-                            is_down: bool,
-                            is_active: bool| {
-            let painter = ui.painter();
-            let fill = if enabled { base_fill } else { disabled_fill };
-            let is_pressed = is_down || is_active;
+        for idx in 0..segment_count {
+            let face_up = segment_faces[idx];
+            let hovered = segment_responses[idx].hovered() || segment_responses[idx].has_focus();
+            let is_down = enabled
+                && (segment_responses[idx].is_pointer_button_down_on()
+                    || (segment_responses[idx].has_focus() && keyboard_down));
+            let is_active = active_index == Some(idx);
+            let is_pressed = enabled && (is_down || is_active);
             let prepress = enabled && !is_pressed && hovered;
 
-            let pressed_offset = vec2(0.0, shadow_offset.y.max(0.0));
-            let face_rect = if is_pressed {
-                face_up.translate(pressed_offset)
+            let (face_rect, show_shadow) = if !enabled {
+                (face_up, false)
+            } else if is_pressed {
+                (face_up.translate(shadow_offset), false)
             } else if prepress {
-                face_up.translate(pressed_offset * 0.5)
+                (face_up.translate(shadow_offset * 0.5), true)
             } else {
-                face_up
+                (face_up, true)
             };
 
-            if enabled && !is_pressed {
-                let shadow_offset = if prepress {
-                    pressed_offset * 0.5
+            if show_shadow {
+                let off = if prepress {
+                    shadow_offset * 0.5
                 } else {
                     shadow_offset
                 };
-                painter.rect_filled(face_rect.translate(shadow_offset), rounding, shadow_color);
+                painter.rect_filled(face_rect.translate(off), rounding, shadow_color);
             }
 
             let stroke_color = if enabled && is_active {
@@ -826,146 +805,49 @@ where
             } else {
                 outline
             };
-
-            painter.rect_filled(face_rect, rounding, fill);
+            painter.rect_filled(face_rect, rounding, base_fill);
             painter.rect_stroke(
                 face_rect,
                 rounding,
                 Stroke::new(1.0, stroke_color),
                 egui::StrokeKind::Inside,
             );
-            let stroke_width = 1.0;
 
-            if mask_stroke.left {
-                let mask_rect = Rect::from_min_max(
-                    pos2(face_rect.left(), face_rect.top()),
-                    pos2(
-                        (face_rect.left() + stroke_width).min(face_rect.right()),
-                        face_rect.bottom(),
-                    ),
-                );
-                if mask_rect.is_positive() {
-                    painter.rect_filled(mask_rect, 0, fill);
-                }
-            }
-            if mask_stroke.right {
-                let mask_rect = Rect::from_min_max(
-                    pos2(
-                        (face_rect.right() - stroke_width).max(face_rect.left()),
-                        face_rect.top(),
-                    ),
-                    pos2(face_rect.right(), face_rect.bottom()),
-                );
-                if mask_rect.is_positive() {
-                    painter.rect_filled(mask_rect, 0, fill);
-                }
-            }
-
-            let ink = crate::themes::contrast_ink(fill);
+            let ink = crate::themes::contrast_ink(base_fill);
             let text_color = if enabled {
                 ink
             } else {
-                crate::themes::blend(ink, fill, 0.55)
+                crate::themes::blend(ink, base_fill, 0.55)
             };
-
+            let galley = choices[idx].galley.clone();
             let text_pos = pos2(
                 face_rect.center().x - galley.size().x / 2.0,
                 face_rect.center().y - galley.size().y / 2.0,
             );
             painter.galley(text_pos, galley, text_color);
 
-            let led_height = 3.0;
-            let led_inset_x = 1.0;
-            let led_inset_y = 1.0;
-            let led_rect = Rect::from_min_max(
-                pos2(
-                    face_rect.left() + led_inset_x,
-                    face_rect.top() + led_inset_y,
-                ),
-                pos2(
-                    face_rect.right() - led_inset_x,
-                    (face_rect.top() + led_inset_y + led_height).min(face_rect.bottom()),
-                ),
-            );
-            if led_rect.is_positive() {
-                let on_color = light.unwrap_or(gstyle.led_on);
-                let off_color =
-                    crate::themes::blend(gstyle.rail_bg, fill, gstyle.led_off_towards_fill);
-
-                let mut led_fill = if is_active { on_color } else { off_color };
-                if !enabled {
-                    led_fill = crate::themes::blend(led_fill, ui.visuals().window_fill, 0.6);
+            if is_active {
+                let led_height = 3.0;
+                let led_inset_x = 1.0;
+                let led_inset_y = 1.0;
+                let led_rect = Rect::from_min_max(
+                    pos2(
+                        face_rect.left() + led_inset_x,
+                        face_rect.top() + led_inset_y,
+                    ),
+                    pos2(
+                        face_rect.right() - led_inset_x,
+                        (face_rect.top() + led_inset_y + led_height).min(face_rect.bottom()),
+                    ),
+                );
+                if led_rect.is_positive() {
+                    let mut led_fill = light.unwrap_or(gstyle.led_on);
+                    if !enabled {
+                        led_fill = crate::themes::blend(led_fill, window_fill, 0.6);
+                    }
+                    painter.rect_filled(led_rect, 0.0, led_fill);
                 }
-                painter.rect_filled(led_rect, 0, led_fill);
             }
-        };
-
-        let active_index = choices.iter().position(|choice| choice.value == *value);
-
-        let mut draw_order: Vec<usize> = if shadow_offset.x >= 0.0 {
-            (0..segment_count).collect()
-        } else {
-            (0..segment_count).rev().collect()
-        };
-        if let Some(active_index) = active_index {
-            if let Some(pos) = draw_order.iter().position(|&idx| idx == active_index) {
-                let active = draw_order.remove(pos);
-                draw_order.push(active);
-            }
-        }
-
-        for idx in draw_order {
-            let slot = segment_slots[idx];
-            let left_inset = if idx == 0 { segment_margin } else { 0.0 };
-            let right_inset = if idx + 1 == segment_count {
-                segment_margin
-            } else {
-                0.0
-            };
-
-            let face_up = Rect::from_min_max(
-                pos2(slot.left() + left_inset, slot.top() + segment_margin),
-                pos2(
-                    (slot.right() - right_inset).max(slot.left() + left_inset),
-                    (slot.bottom() - segment_margin).max(slot.top() + segment_margin),
-                ),
-            );
-
-            let rounding = egui::CornerRadius {
-                nw: if idx == 0 { segment_rounding } else { 0 },
-                ne: if idx + 1 == segment_count {
-                    segment_rounding
-                } else {
-                    0
-                },
-                sw: if idx == 0 { segment_rounding } else { 0 },
-                se: if idx + 1 == segment_count {
-                    segment_rounding
-                } else {
-                    0
-                },
-            };
-
-            let hovered = segment_responses[idx].hovered() || segment_responses[idx].has_focus();
-            let is_down = enabled
-                && (segment_responses[idx].is_pointer_button_down_on()
-                    || (segment_responses[idx].has_focus() && keyboard_down));
-            let is_active = active_index == Some(idx);
-
-            let mask_stroke = MaskStroke {
-                left: idx > 0,
-                right: idx + 1 < segment_count,
-            };
-
-            draw_segment(
-                face_up,
-                rounding,
-                mask_stroke,
-                choices[idx].galley.clone(),
-                hovered,
-                is_down,
-                is_active,
-            );
         }
 
         for segment_response in segment_responses {
@@ -985,5 +867,81 @@ impl<T> crate::themes::Styled for ChoiceToggle<'_, T> {
 
     fn set_style(&mut self, style: Option<Self::Style>) {
         self.gorbie_style = style;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn collect_rects(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::epaint::RectShape> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<egui::epaint::RectShape>) {
+            match shape {
+                egui::Shape::Rect(r) => out.push(*r),
+                egui::Shape::Vec(children) => {
+                    for c in children {
+                        walk(c, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for cs in shapes {
+            walk(&cs.shape, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn choice_toggle_draws_dense_sharp_floating_paper_buttons_without_recessed_rail() {
+        let ctx = egui::Context::default();
+        ctx.set_style(crate::themes::industrial_light());
+        let mut selected = 1usize;
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 120.0)));
+        let mut widget_rect = Rect::ZERO;
+        let out = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let resp = ui.add(
+                    ChoiceToggle::new(&mut selected)
+                        .choice(0, "Local")
+                        .choice(1, "Sync")
+                        .choice(2, "Audit"),
+                );
+                widget_rect = resp.rect;
+            });
+        });
+
+        let style = GorbieChoiceToggleStyle::from(ctx.style().as_ref());
+        let rects = collect_rects(&out.shapes);
+        // Active segment draws its sharp highlight line (`led_on`, 0 rounding).
+        let highlight_bars: Vec<_> = rects
+            .iter()
+            .filter(|r| r.fill == style.led_on && r.rect.height() <= 4.0)
+            .collect();
+        assert_eq!(highlight_bars.len(), 1, "expected 1 active highlight bar");
+        assert_eq!(highlight_bars[0].corner_radius, egui::CornerRadius::ZERO);
+
+        // Exactly two inactive segments cast drop-block shadows in `style.shadow`.
+        let shadows: Vec<_> = rects
+            .iter()
+            .filter(|r| r.fill == style.shadow && r.rect.height() >= 30.0)
+            .collect();
+        assert_eq!(
+            shadows.len(),
+            2,
+            "expected 2 raised drop-block shadows for inactive choices"
+        );
+        for s in &shadows {
+            assert_eq!(s.corner_radius, egui::CornerRadius::ZERO);
+        }
+
+        // No enclosing recessed slot spanning the whole ChoiceToggle width.
+        let wide_slots = rects
+            .iter()
+            .filter(|r| r.rect.width() >= widget_rect.width() - 8.0 && r.rect.height() <= 40.0)
+            .count();
+        assert_eq!(wide_slots, 0, "unexpected enclosing recessed slot rect");
     }
 }

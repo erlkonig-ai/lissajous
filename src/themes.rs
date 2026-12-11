@@ -87,18 +87,12 @@ pub struct GorbieChoiceToggleStyle {
     pub shadow: Color32,
     /// Drop shadow offset in pixels.
     pub shadow_offset: Vec2,
-    /// Corner rounding of the outer slot.
-    pub slot_rounding: f32,
-    /// Corner rounding of individual segments.
-    pub segment_rounding: u8,
-    /// Background color of the rail behind segments.
-    pub rail_bg: Color32,
-    /// Gap between adjacent segments in pixels.
+    /// Corner rounding of individual option buttons.
+    pub rounding: f32,
+    /// Gap between adjacent option buttons in pixels.
     pub segment_gap: f32,
-    /// LED color when the segment is selected.
+    /// Highlight line color when the option is selected.
     pub led_on: Color32,
-    /// Blend factor toward fill when the LED is off.
-    pub led_off_towards_fill: f32,
 }
 
 /// Gorbie-specific semantic style for the `RadioButton` widget.
@@ -356,24 +350,15 @@ impl From<&Style> for GorbieToggleButtonStyle {
 impl From<&Style> for GorbieChoiceToggleStyle {
     fn from(style: &Style) -> Self {
         let base = GorbieSliderStyle::from(style);
-        let page = style.visuals.window_fill;
-        let ink = style.visuals.widgets.noninteractive.fg_stroke.color;
         Self {
-            fill: page,
+            fill: style.visuals.window_fill,
             outline: style.visuals.widgets.noninteractive.bg_stroke.color,
             accent: style.visuals.selection.stroke.color,
-            shadow: ink,
+            shadow: style.visuals.widgets.noninteractive.fg_stroke.color,
             shadow_offset: base.shadow_offset,
-            slot_rounding: 0.0,
-            segment_rounding: 0,
-            rail_bg: if style.visuals.dark_mode {
-                ral(9004)
-            } else {
-                blend(page, ink, 0.08)
-            },
-            segment_gap: 2.0,
+            rounding: 0.0,
+            segment_gap: 4.0,
             led_on: button_light_on(),
-            led_off_towards_fill: 0.25,
         }
     }
 }
@@ -794,8 +779,7 @@ mod tests {
             assert_eq!(btn.shadow, expected_ink);
             assert_eq!(btn.rounding, 0.0);
             assert_eq!(tog.rounding, 0.0);
-            assert_eq!(choice.slot_rounding, 0.0);
-            assert_eq!(choice.segment_rounding, 0);
+            assert_eq!(choice.rounding, 0.0);
             assert_eq!(radio.rounding, 0.0);
             assert_eq!(text.rounding, 0.0);
             assert_eq!(num.rounding, 0.0);
