@@ -219,7 +219,14 @@ impl Widget for Button<'_> {
             egui::StrokeKind::Inside,
         );
 
-        let text_color = crate::themes::ral(9011);
+        let luma = 0.2126 * f32::from(base_fill.r())
+            + 0.7152 * f32::from(base_fill.g())
+            + 0.0722 * f32::from(base_fill.b());
+        let text_color = if luma < 128.0 {
+            crate::themes::ral(9010)
+        } else {
+            crate::themes::ral(9011)
+        };
         let text_pos = pos2(
             body_rect.center().x - galley.size().x / 2.0,
             body_rect.center().y - galley.size().y / 2.0,
